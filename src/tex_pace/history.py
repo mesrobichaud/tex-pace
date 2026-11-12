@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import csv
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from .config import Config
@@ -18,19 +18,31 @@ def read(path: Path) -> list[dict]:
 
 
 def append(path: Path, row: dict) -> bool:
-    """Add `row` unless it repeats the counts and commit of the last row of the same day. True if added."""
+    """Add `row` unless it repeats the counts and commit of the last row of the same day. True if added.
+
+    After a gap of more than a day, the latest counts are first repeated on the day before `row`, so the plot
+    stays flat over the days without work instead of rising steadily across them."""
     rows = read(path)
+    new = []
     if rows:
         last = rows[-1]
         if last["timestamp"][:10] == row["timestamp"][:10] and all(
                 last[k] == str(row[k]) for k in ("commit", "words", "pages")):
             return False
+        latest = max(rows, key=lambda r: r["timestamp"])
+        try:
+            day_before = date.fromisoformat(row["timestamp"][:10]) - timedelta(days=1)
+            if date.fromisoformat(latest["timestamp"][:10]) < day_before:
+                new.append({**{k: latest[k] for k in FIELDS}, "timestamp": day_before.isoformat()})
+        except (KeyError, TypeError, ValueError):
+            pass                                # a malformed row; `daily` reports it
+    new.append(row)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", newline="") as f:
         writer = csv.DictWriter(f, FIELDS)
         if not rows:
             writer.writeheader()
-        writer.writerow(row)
+        writer.writerows(new)
     return True
 
 
